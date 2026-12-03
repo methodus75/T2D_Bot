@@ -27,3 +27,4 @@ class T2DBot(commands.Bot):
         await self.load_extension("cogs.fantasy")
         await self.load_extension("cogs.family")
         await self.load_extension("cogs.general")
+        await self.load_extension("cogs.admin")

@@ -17,7 +17,7 @@ making the bot harder to operate or maintain.
 
 - Python application built with `discord.py`; `bot.py` starts the client.
 - The client uses the `!` command prefix and loads the `fantasy`, `family`, and
-  `general` cogs.
+  `general`, and `admin` cogs.
 - Shared settings live in `core/config.py`. The bot requests Discord's
   `message_content` and `members` intents; the corresponding privileged intents
   must also be enabled in the Discord Developer Portal.
@@ -26,6 +26,23 @@ making the bot harder to operate or maintain.
   or commit them to GitHub.
 - Birthday entries are stored in the configured Discord `#birthdays` channel;
   there is no separate birthday database.
+
+### Admin operations
+
+- The admin channel ID is configured as `ADMIN_CHANNEL_ID`. Discord channel
+  permissions currently limit access to the owner and the bot.
+- A monthly admin check-in is scheduled for the first day of each month at
+  9:00 AM America/New_York. It prompts the owner to review whether reminders
+  and admin alerts are still useful. It is not sent as a catch-up message if
+  the bot is offline at the scheduled time.
+- Exceptions in the birthday-reminder and Tuesday-recap background tasks are
+  logged and sent to the admin channel. Repeated alerts for the same task are
+  throttled to one attempt per hour. Discord alerts include the task name, not
+  exception details; delivery failures are logged.
+- Routine successful jobs are not posted to the admin channel. Python logs
+  include command errors and scheduled-task details on the process output;
+  systemd journal capture depends on the service unit's output configuration.
+- Admin-channel notifications suppress user, role, and everyone mentions.
 
 ### Family and general commands
 
@@ -69,17 +86,18 @@ making the bot harder to operate or maintain.
 - `cogs/` contains Discord commands and scheduled tasks.
 - `services/` contains ESPN integration, birthday parsing, and reusable
   fantasy calculations.
-- `core/` contains bot setup and shared configuration.
-- `tests/` contains unit tests for birthday behavior and help output.
+- `core/` contains bot setup, shared configuration, and admin alert helpers.
+- `tests/` contains unit tests for birthday behavior, help output, and admin
+  notifications.
 
 ## Operating notes to confirm
 
 These are project/deployment assumptions, not facts enforced by the code. Check
 them before planning work that depends on them.
 
-- Earlier project notes describe deployment on Oracle Cloud Ubuntu as a
-  `t2dbot` systemd service. Confirm the host and deployment process are still
-  current before changing or documenting release steps.
+- Deployment is confirmed as Oracle Cloud Ubuntu with systemd. Confirm the
+  service unit name and its output/journal configuration before documenting
+  operational commands or log-retention behavior.
 - Earlier server notes mention family members across generations, a wishlist
   thread, and static reminder channels. The bot currently manages birthdays
   and fantasy features; it does not manage wishlists.

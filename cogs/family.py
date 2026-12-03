@@ -2,12 +2,14 @@
 
 import calendar
 import datetime
+import logging
 import random
 import re
 
 import discord
 from discord.ext import commands, tasks
 
+from core.admin import report_scheduled_task_failure
 from core.config import (
     BIRTHDAY_LIST_CHANNEL_ID,
     GENERAL_CHANNEL_ID,
@@ -16,6 +18,7 @@ from core.config import (
 from services.birthdays import BirthdayEntry, parse_birthday_entries
 
 
+logger = logging.getLogger(__name__)
 _DATE_INPUT_PATTERN = re.compile(r"^(\d{1,2})[/-](\d{1,2})$")
 
 # Add more direct .gif URLs here to expand the birthday rotation.
@@ -196,8 +199,12 @@ class FamilyCog(commands.Cog):
                     )
 
             self._last_reminder_date = now.date()
-        except Exception as e:
-            print(f"Error executing birthday reminder: {e}")
+        except Exception as error:
+            await report_scheduled_task_failure(
+                self.bot,
+                "Birthday reminder",
+                error,
+            )
 
     @commands.group(name="bday", invoke_without_command=True)
     async def birthday(self, ctx):
@@ -237,21 +244,21 @@ class FamilyCog(commands.Cog):
                     ctx.author.id,
                     user_names,
                 )
-            except Exception as e:
+            except Exception:
                 await ctx.send(
                     "Your birthday was saved, but an older entry could not be "
                     "removed. Please ask an admin to check the birthday channel "
                     "and the bot's message permissions."
                 )
-                print(f"Error replacing birthday entry: {e}")
+                logger.exception("Error replacing birthday entry")
                 return
 
             await ctx.send(
                 f"Your birthday is saved as **{month:02d}/{day:02d}**."
             )
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to save your birthday. Check bot logs.")
-            print(f"Error saving birthday: {e}")
+            logger.exception("Error saving birthday")
 
     @birthday.command(name="removeme")
     async def remove_birthday(self, ctx):
@@ -276,9 +283,9 @@ class FamilyCog(commands.Cog):
                 await ctx.send("Your birthday entry has been removed.")
             else:
                 await ctx.send("No birthday entry was found for you.")
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to remove your birthday. Check bot logs.")
-            print(f"Error removing birthday: {e}")
+            logger.exception("Error removing birthday")
 
     @birthday.command(name="list")
     async def list_birthdays(self, ctx):
@@ -309,9 +316,9 @@ class FamilyCog(commands.Cog):
                 "🎂 **Upcoming birthdays**\n" + "\n".join(lines),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to read the birthday list. Check bot logs.")
-            print(f"Error listing birthdays: {e}")
+            logger.exception("Error listing birthdays")
 
     @birthday.command(name="test")
     async def test_birthdays(self, ctx):
@@ -369,9 +376,9 @@ class FamilyCog(commands.Cog):
                 sample_preview,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to preview birthdays. Check bot logs.")
-            print(f"Error testing birthdays: {e}")
+            logger.exception("Error testing birthdays")
 
     @commands.Cog.listener()
     async def on_ready(self):

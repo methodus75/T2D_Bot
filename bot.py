@@ -1,10 +1,17 @@
 """Application entry point for the T2D fantasy football bot."""
 
 import asyncio
+import logging
 
 from core.bot import T2DBot
 from core.config import DISCORD_TOKEN
 from services.espn import create_league
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
 
 
 async def main() -> None:

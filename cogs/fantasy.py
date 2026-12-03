@@ -2,12 +2,17 @@
 
 import asyncio
 import datetime
+import logging
 
 from discord.ext import commands, tasks
 
+from core.admin import report_scheduled_task_failure
 from core.bot import T2DBot
 from core.config import NEW_YORK_TZ, RECAP_CHANNEL_ID, RECAP_ROLE_ID
 from services.fantasy import generate_recap_text, generate_season_awards
+
+
+logger = logging.getLogger(__name__)
 
 
 def _completed_week(now: datetime.datetime) -> int:
@@ -44,9 +49,9 @@ class FantasyCog(commands.Cog):
                 rank += 1
                 
             await ctx.send(response)
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to retrieve standings. Check bot logs.")
-            print(f"Error in standings: {e}")
+            logger.exception("Error in standings")
 
     @commands.command(name="matchups")
     async def get_matchups(self, ctx):
@@ -85,9 +90,9 @@ class FantasyCog(commands.Cog):
                 response += f"⚡ **{home_name}** ({home_score}) vs. **{away_name}** ({away_score})\n"
                     
             await ctx.send(response)
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to retrieve matchups. Check bot logs.")
-            print(f"Error in matchups: {e}")
+            logger.exception("Error in matchups")
 
     @commands.command(name="waivers")
     async def get_waivers(self, ctx):
@@ -112,9 +117,9 @@ class FantasyCog(commands.Cog):
                 response += f"🏃‍♂️ **{name}** ({position} - {pro_team.upper()}) | Total Pts: **{total_points:.1f}**\n"
                 
             await ctx.send(response)
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to retrieve waiver data.")
-            print(f"Error in waivers: {e}")
+            logger.exception("Error in waivers")
 
     @commands.command(name="fantasyhelp", aliases=["espnhelp"])
     async def fantasy_help(self, ctx):
@@ -166,9 +171,9 @@ class FantasyCog(commands.Cog):
                 max_week=through_week if through_week is not None else 14
             )
             await ctx.send(awards_output)
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to calculate seasonal awards. Check bot logs.")
-            print(f"Error in seasonawards: {e}")
+            logger.exception("Error in seasonawards")
 
     @tasks.loop(seconds=60)
     async def tuesday_recap(self):
@@ -186,17 +191,23 @@ class FantasyCog(commands.Cog):
 
                 channel_id = RECAP_CHANNEL_ID
                 channel = self.bot.get_channel(channel_id)
-                if channel:
-                    prefix = f"🏈 📢 Attention <@&{RECAP_ROLE_ID}>!\n"
-                    response = generate_recap_text(
-                        self.league,
-                        prefix,
-                        target_week=recap_week,
-                    )
-                    await channel.send(response)
-                    await asyncio.sleep(60)
-            except Exception as e:
-                print(f"Error executing Tuesday Recap task: {e}")
+                if channel is None:
+                    channel = await self.bot.fetch_channel(channel_id)
+
+                prefix = f"🏈 📢 Attention <@&{RECAP_ROLE_ID}>!\n"
+                response = generate_recap_text(
+                    self.league,
+                    prefix,
+                    target_week=recap_week,
+                )
+                await channel.send(response)
+                await asyncio.sleep(60)
+            except Exception as error:
+                await report_scheduled_task_failure(
+                    self.bot,
+                    "Tuesday fantasy recap",
+                    error,
+                )
 
     @commands.command(name="testrecap")
     async def test_recap(self, ctx, week: int = None):
@@ -214,9 +225,9 @@ class FantasyCog(commands.Cog):
                 ),
             )
             await ctx.send(response)
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to run test recap. Check bot logs.")
-            print(f"Error in testrecap: {e}")
+            logger.exception("Error in testrecap")
 
     @commands.command(name="forcerecap")
     @commands.has_permissions(administrator=True)
@@ -224,9 +235,9 @@ class FantasyCog(commands.Cog):
         """Admin command to post the weekly recap."""
         try:
             self.league.refresh()
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to refresh league data. Check bot logs.")
-            print(f"Error refreshing league for forcerecap: {e}")
+            logger.exception("Error refreshing league for forcerecap")
             return
 
         channel_id = RECAP_CHANNEL_ID
@@ -248,14 +259,13 @@ class FantasyCog(commands.Cog):
                 target_week=_completed_week(datetime.datetime.now(NEW_YORK_TZ)),
             )
             await channel.send(response)
-        except Exception as e:
+        except Exception:
             await ctx.send("Failed to execute force recap. Check bot logs.")
-            print(f"Error in forcerecap: {e}")
+            logger.exception("Error in forcerecap")
 
     @commands.Cog.listener()
     async def on_ready(self):
-        print(f"Logged in as {self.bot.user.name} (ID: {self.bot.user.id})")
-        print("------")
+        logger.info("Logged in as %s (ID: %s)", self.bot.user.name, self.bot.user.id)
 
         if not self.tuesday_recap.is_running():
             self.tuesday_recap.start()
