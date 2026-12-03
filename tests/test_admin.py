@@ -1,6 +1,7 @@
 import datetime
 import os
 import unittest
+from types import SimpleNamespace
 
 os.environ.setdefault("DISCORD_TOKEN", "test-token")
 os.environ.setdefault("ESPN_S2", "test-session")
@@ -27,6 +28,15 @@ class FakeBot:
         if channel_id == ADMIN_CHANNEL_ID:
             return self.channel
         return None
+
+
+class FakeContext:
+    def __init__(self, channel_id):
+        self.channel = SimpleNamespace(id=channel_id)
+        self.messages = []
+
+    async def send(self, content):
+        self.messages.append(content)
 
 
 class AdminChannelTests(unittest.IsolatedAsyncioTestCase):
@@ -80,6 +90,31 @@ class AdminChannelTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(self.channel.messages), 1)
         self.assertIn("Monthly admin check-in", self.channel.messages[0][0])
+
+    async def test_admin_test_command_posts_only_in_configured_channel(self):
+        cog = AdminCog(self.bot)
+        ctx = FakeContext(ADMIN_CHANNEL_ID)
+
+        await AdminCog.test_admin_channel.callback(cog, ctx)
+
+        self.assertEqual(len(self.channel.messages), 1)
+        content, options = self.channel.messages[0]
+        self.assertIn("Admin-channel test successful", content)
+        self.assertIn("No scheduled task was run", content)
+        self.assertFalse(options["allowed_mentions"].everyone)
+        self.assertEqual(ctx.messages, [])
+
+    async def test_admin_test_command_refuses_other_channels(self):
+        cog = AdminCog(self.bot)
+        ctx = FakeContext(ADMIN_CHANNEL_ID + 1)
+
+        await AdminCog.test_admin_channel.callback(cog, ctx)
+
+        self.assertEqual(self.channel.messages, [])
+        self.assertEqual(
+            ctx.messages,
+            ["Run this command inside the configured admin channel."],
+        )
 
 
 if __name__ == "__main__":

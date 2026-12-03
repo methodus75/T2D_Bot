@@ -7,7 +7,7 @@ import discord
 from discord.ext import commands, tasks
 
 from core.admin import send_admin_message
-from core.config import NEW_YORK_TZ
+from core.config import ADMIN_CHANNEL_ID, NEW_YORK_TZ
 
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,21 @@ class AdminCog(commands.Cog):
 
     def cog_unload(self):
         self.monthly_review_reminder.cancel()
+
+    @commands.command(name="admintest")
+    async def test_admin_channel(self, ctx: commands.Context) -> None:
+        if ctx.channel.id != ADMIN_CHANNEL_ID:
+            await ctx.send("Run this command inside the configured admin channel.")
+            return
+
+        try:
+            await send_admin_message(
+                self.bot,
+                "🧪 Admin-channel test successful: the bot can post here. "
+                "No scheduled task was run.",
+            )
+        except discord.HTTPException:
+            logger.exception("Could not send the admin-channel test message")
 
     async def _send_monthly_review_reminder(
         self,

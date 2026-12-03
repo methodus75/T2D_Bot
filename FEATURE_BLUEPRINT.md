@@ -43,6 +43,9 @@ making the bot harder to operate or maintain.
   include command errors and scheduled-task details on the process output;
   systemd journal capture depends on the service unit's output configuration.
 - Admin-channel notifications suppress user, role, and everyone mentions.
+- `!admintest` posts a clearly labeled test notification when invoked from the
+  configured admin channel. Channel permissions determine who can run it; it
+  does not invoke or alter any scheduled task.
 
 ### Family and general commands
 
