@@ -9,13 +9,18 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from core.admin import report_scheduled_task_failure
+from core.admin import (
+    report_scheduled_task_failure,
+    report_stale_league_year_warning,
+)
 from core.bot import T2DBot
 from core.config import (
     ADMIN_ROLE_ID,
+    LEAGUE_YEAR,
     NEW_YORK_TZ,
     RECAP_CHANNEL_ID,
     RECAP_ROLE_ID,
+    RECAP_SEASON_ANCHOR,
 )
 from core.interactions import send_interaction_message
 from services.fantasy import generate_recap_text, generate_season_awards
@@ -25,8 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 def _completed_week(now: datetime.datetime) -> int:
-    season_anchor = datetime.date(2026, 9, 15)
-    return ((now.date() - season_anchor).days // 7) + 1
+    return ((now.date() - RECAP_SEASON_ANCHOR).days // 7) + 1
 
 
 class FantasyCog(commands.Cog):
@@ -38,9 +42,28 @@ class FantasyCog(commands.Cog):
     def __init__(self, bot: T2DBot):
         self.bot = bot
         self.league = bot.league
+        self._stale_year_warning_sent = False
 
     def cog_unload(self):
         self.tuesday_recap.cancel()
+
+    async def _warn_if_stale_league_year(
+        self,
+        now: datetime.datetime,
+    ) -> None:
+        if (
+            self._stale_year_warning_sent
+            or now.month not in range(9, 13)
+            or now.year <= LEAGUE_YEAR
+        ):
+            return
+
+        self._stale_year_warning_sent = True
+        await report_stale_league_year_warning(
+            self.bot,
+            now.year,
+            LEAGUE_YEAR,
+        )
 
     @fantasy.command(
         name="standings",
@@ -301,6 +324,9 @@ class FantasyCog(commands.Cog):
 
         if not self.tuesday_recap.is_running():
             self.tuesday_recap.start()
+
+        now = datetime.datetime.now(NEW_YORK_TZ)
+        await self._warn_if_stale_league_year(now)
 
 
 async def setup(bot: T2DBot) -> None:

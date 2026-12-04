@@ -2,9 +2,13 @@
 
 import calendar
 import datetime
+import json
 import logging
+import os
 import random
 import re
+import tempfile
+from typing import Optional
 
 import discord
 from discord import app_commands
@@ -14,6 +18,7 @@ from core.admin import report_scheduled_task_failure
 from core.config import (
     ADMIN_ROLE_ID,
     BIRTHDAY_LIST_CHANNEL_ID,
+    BOT_STATE_DIR,
     GENERAL_CHANNEL_ID,
     NEW_YORK_TZ,
 )
@@ -37,6 +42,70 @@ BIRTHDAY_GIFS = [
     "https://media.tenor.com/OV_-iVw0048AAAAM/yay-birthday.gif",
     "https://media.tenor.com/34rn7EldmxIAAAAM/ron-swanson.gif",
 ]
+
+
+def _load_birthday_state() -> Optional[datetime.date]:
+    os.makedirs(BOT_STATE_DIR, exist_ok=True)
+    state_path = BOT_STATE_DIR / "bday_state.json"
+    try:
+        with state_path.open(encoding="utf-8") as state_file:
+            state = json.load(state_file)
+    except FileNotFoundError:
+        return None
+
+    if not isinstance(state, dict):
+        raise ValueError("Birthday reminder state must be a JSON object.")
+
+    last_sent_date = state.get("last_sent_date")
+    if not isinstance(last_sent_date, str):
+        raise ValueError("Birthday reminder state has no valid last_sent_date.")
+
+    try:
+        parsed_date = datetime.date.fromisoformat(last_sent_date)
+    except ValueError as error:
+        raise ValueError(
+            "Birthday reminder state has an invalid last_sent_date."
+        ) from error
+
+    if parsed_date.isoformat() != last_sent_date:
+        raise ValueError("Birthday reminder date must use YYYY-MM-DD format.")
+
+    return parsed_date
+
+
+def _save_birthday_state(last_sent_date: datetime.date) -> None:
+    state_dir = BOT_STATE_DIR
+    state_path = state_dir / "bday_state.json"
+    os.makedirs(state_dir, exist_ok=True)
+    temporary_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=state_dir,
+            prefix=".bday_state.",
+            suffix=".tmp",
+            delete=False,
+        ) as state_file:
+            temporary_path = state_file.name
+            json.dump(
+                {"last_sent_date": last_sent_date.isoformat()},
+                state_file,
+            )
+            state_file.write("\n")
+            state_file.flush()
+            os.fsync(state_file.fileno())
+
+        os.replace(temporary_path, state_path)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            try:
+                os.unlink(temporary_path)
+            except OSError:
+                logger.exception(
+                    "Could not remove temporary birthday state file"
+                )
 
 
 def _parse_birthday_date(value):
@@ -68,7 +137,7 @@ class FamilyCog(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self._last_reminder_date = None
+        self._last_reminder_date: Optional[datetime.date] = None
 
     def cog_unload(self):
         self.birthday_reminder.cancel()
@@ -167,20 +236,34 @@ class FamilyCog(commands.Cog):
     @tasks.loop(seconds=60)
     async def birthday_reminder(self):
         now = datetime.datetime.now(NEW_YORK_TZ)
-        if (
-            now.hour != 8
-            or now.minute != 30
-            or self._last_reminder_date == now.date()
-        ):
+        today = now.date()
+        if (now.hour, now.minute) < (8, 30):
+            return
+
+        if self._last_reminder_date == today:
+            return
+
+        try:
+            last_sent_date = _load_birthday_state()
+        except Exception as error:
+            await report_scheduled_task_failure(
+                self.bot,
+                "Birthday reminder state",
+                error,
+            )
+            return
+
+        if last_sent_date == today:
+            self._last_reminder_date = today
             return
 
         try:
             birthday_channel, _, entries = await self._read_birthday_entries()
-            two_week_date = now.date() + datetime.timedelta(days=14)
+            two_week_date = today + datetime.timedelta(days=14)
             todays_birthdays = [
                 entry
                 for entry in entries
-                if self._matches_birthday_date(entry, now.date())
+                if self._matches_birthday_date(entry, today)
             ]
             upcoming_birthdays = [
                 entry
@@ -206,11 +289,21 @@ class FamilyCog(commands.Cog):
                         allowed_mentions=discord.AllowedMentions.none(),
                     )
 
-            self._last_reminder_date = now.date()
         except Exception as error:
             await report_scheduled_task_failure(
                 self.bot,
                 "Birthday reminder",
+                error,
+            )
+            return
+
+        self._last_reminder_date = today
+        try:
+            _save_birthday_state(today)
+        except Exception as error:
+            await report_scheduled_task_failure(
+                self.bot,
+                "Birthday reminder state",
                 error,
             )
 

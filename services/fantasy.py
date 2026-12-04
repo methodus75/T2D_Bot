@@ -1,5 +1,8 @@
 """Fantasy football recap and season-award calculations."""
 
+from core.config import LEAGUE_YEAR
+
+
 def generate_season_awards(league, max_week=14):
     last_completed_week = min(league.current_week - 1, max_week)
     if last_completed_week < 1:
@@ -136,7 +139,7 @@ def generate_season_awards(league, max_week=14):
     )
 
     awards_text = (
-        f"\n🏅 **2026 SEASONAL AWARDS "
+        f"\n🏅 **{LEAGUE_YEAR} SEASONAL AWARDS "
         f"(Through Week {last_completed_week})** 🏅\n"
     )
     if lineup_unavailable_weeks:
@@ -207,7 +210,7 @@ def generate_recap_text(league, prefix_message="", target_week=None):
     if target_week == 14:
         response += (
             "🏆🎉 CHAMPIONSHIP FINALE & END OF SEASON RECAP 🎉🏆\n"
-            "The 2026 Fantasy Football season has officially concluded! "
+            f"The {LEAGUE_YEAR} Fantasy Football season has officially concluded! "
             "Here are the final championship results:\n\n"
         )
     elif target_week == 13:
@@ -278,7 +281,7 @@ def generate_recap_text(league, prefix_message="", target_week=None):
                     "Our League Winner",
                 )
                 response += (
-                    f"\n👑 ALL HAIL YOUR 2026 LEAGUE CHAMPION: "
+                    f"\n👑 ALL HAIL YOUR {LEAGUE_YEAR} LEAGUE CHAMPION: "
                     f"{champion.upper()}! 👑\n"
                 )
         except Exception as e:

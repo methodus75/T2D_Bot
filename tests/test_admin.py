@@ -93,6 +93,20 @@ class AdminChannelTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(self.channel.messages), 1)
 
+    async def test_stale_league_year_warning_does_not_ping(self):
+        await admin.report_stale_league_year_warning(
+            self.bot,
+            runtime_year=2027,
+            league_year=2026,
+        )
+
+        content, options = self.channel.messages[0]
+        self.assertIn("configured league year is 2026", content)
+        allowed_mentions = options["allowed_mentions"]
+        self.assertFalse(allowed_mentions.everyone)
+        self.assertFalse(allowed_mentions.users)
+        self.assertFalse(allowed_mentions.roles)
+
     async def test_monthly_review_reminder_only_sends_on_first_day(self):
         cog = AdminCog(self.bot)
 

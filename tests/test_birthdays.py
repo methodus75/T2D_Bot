@@ -1,8 +1,11 @@
 import datetime
+import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 os.environ.setdefault("DISCORD_TOKEN", "test-token")
 os.environ.setdefault("ESPN_S2", "test-session")
@@ -109,6 +112,22 @@ class FakeChannel:
         return message
 
 
+class FailOnceChannel(FakeChannel):
+    def __init__(self, channel_id, fail_on_call):
+        super().__init__(channel_id)
+        self.fail_on_call = fail_on_call
+        self.failed = False
+
+    async def send(self, content, **kwargs):
+        if (
+            not self.failed
+            and len(self.sent) + 1 == self.fail_on_call
+        ):
+            self.failed = True
+            raise RuntimeError("simulated send failure")
+        return await super().send(content, **kwargs)
+
+
 class FakeBot:
     def __init__(self, channels):
         self.channels = channels
@@ -187,6 +206,165 @@ class FrozenDateTime(datetime.datetime):
 
 
 class BirthdayCogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reminder_state_prevents_duplicate_after_restart(self):
+        FrozenDateTime.current = (2025, 2, 28, 8, 30)
+        birthday_channel_id = family_module.BIRTHDAY_LIST_CHANNEL_ID
+        general_channel_id = family_module.GENERAL_CHANNEL_ID
+        birthday_channel = FakeChannel(
+            birthday_channel_id,
+            [
+                FakeMessage(1, "Alice - 02/28"),
+                FakeMessage(2, "Bob - 03/14"),
+            ],
+        )
+        general_channel = FakeChannel(general_channel_id)
+        bot = FakeBot(
+            {
+                birthday_channel_id: birthday_channel,
+                general_channel_id: general_channel,
+            }
+        )
+
+        with tempfile.TemporaryDirectory() as state_dir:
+            with (
+                patch.object(family_module, "BOT_STATE_DIR", Path(state_dir)),
+                patch.object(family_module.datetime, "datetime", FrozenDateTime),
+            ):
+                await FamilyCog.birthday_reminder.coro(FamilyCog(bot))
+                await FamilyCog.birthday_reminder.coro(FamilyCog(bot))
+
+            with (Path(state_dir) / "bday_state.json").open(
+                encoding="utf-8"
+            ) as state_file:
+                state = json.load(state_file)
+
+        self.assertEqual(state, {"last_sent_date": "2025-02-28"})
+        self.assertEqual(len(general_channel.sent), 2)
+
+    async def test_partial_send_retries_and_persists_only_after_success(self):
+        FrozenDateTime.current = (2025, 2, 28, 8, 30)
+        birthday_channel_id = family_module.BIRTHDAY_LIST_CHANNEL_ID
+        general_channel_id = family_module.GENERAL_CHANNEL_ID
+        birthday_channel = FakeChannel(
+            birthday_channel_id,
+            [
+                FakeMessage(1, "Alice - 02/28"),
+                FakeMessage(2, "Bob - 03/14"),
+            ],
+        )
+        general_channel = FailOnceChannel(general_channel_id, fail_on_call=2)
+        bot = FakeBot(
+            {
+                birthday_channel_id: birthday_channel,
+                general_channel_id: general_channel,
+            }
+        )
+        cog = FamilyCog(bot)
+
+        with tempfile.TemporaryDirectory() as state_dir:
+            state_path = Path(state_dir) / "bday_state.json"
+            with (
+                patch.object(family_module, "BOT_STATE_DIR", Path(state_dir)),
+                patch.object(family_module.datetime, "datetime", FrozenDateTime),
+                patch.object(
+                    family_module,
+                    "report_scheduled_task_failure",
+                    new_callable=AsyncMock,
+                ) as report_failure,
+            ):
+                await FamilyCog.birthday_reminder.coro(cog)
+                self.assertFalse(state_path.exists())
+
+                FrozenDateTime.current = (2025, 2, 28, 8, 31)
+                await FamilyCog.birthday_reminder.coro(cog)
+                self.assertTrue(state_path.exists())
+
+        report_failure.assert_awaited_once()
+        self.assertEqual(len(general_channel.sent), 3)
+        self.assertIn("Alice", general_channel.sent[0][0])
+        self.assertIn("Alice", general_channel.sent[1][0])
+        self.assertIn("Bob", general_channel.sent[2][0])
+
+    async def test_state_io_failures_are_reported_and_do_not_repeat_cycle(self):
+        FrozenDateTime.current = (2025, 2, 28, 8, 30)
+        birthday_channel_id = family_module.BIRTHDAY_LIST_CHANNEL_ID
+        general_channel_id = family_module.GENERAL_CHANNEL_ID
+        birthday_channel = FakeChannel(
+            birthday_channel_id,
+            [FakeMessage(1, "Alice - 02/28")],
+        )
+        general_channel = FakeChannel(general_channel_id)
+        bot = FakeBot(
+            {
+                birthday_channel_id: birthday_channel,
+                general_channel_id: general_channel,
+            }
+        )
+        cog = FamilyCog(bot)
+        state_error = OSError("state file unavailable")
+
+        with (
+            patch.object(family_module.datetime, "datetime", FrozenDateTime),
+            patch.object(
+                family_module,
+                "_save_birthday_state",
+                side_effect=state_error,
+            ),
+            patch.object(
+                family_module,
+                "report_scheduled_task_failure",
+                new_callable=AsyncMock,
+            ) as report_failure,
+        ):
+            await FamilyCog.birthday_reminder.coro(cog)
+            await FamilyCog.birthday_reminder.coro(cog)
+
+        report_failure.assert_awaited_once_with(
+            bot,
+            "Birthday reminder state",
+            state_error,
+        )
+        self.assertEqual(len(general_channel.sent), 1)
+
+    async def test_state_load_failure_is_reported_without_sending(self):
+        FrozenDateTime.current = (2025, 2, 28, 8, 30)
+        birthday_channel_id = family_module.BIRTHDAY_LIST_CHANNEL_ID
+        general_channel_id = family_module.GENERAL_CHANNEL_ID
+        birthday_channel = FakeChannel(
+            birthday_channel_id,
+            [FakeMessage(1, "Alice - 02/28")],
+        )
+        general_channel = FakeChannel(general_channel_id)
+        bot = FakeBot(
+            {
+                birthday_channel_id: birthday_channel,
+                general_channel_id: general_channel,
+            }
+        )
+        state_error = OSError("state file unavailable")
+
+        with (
+            patch.object(family_module.datetime, "datetime", FrozenDateTime),
+            patch.object(
+                family_module,
+                "_load_birthday_state",
+                side_effect=state_error,
+            ),
+            patch.object(
+                family_module,
+                "report_scheduled_task_failure",
+                new_callable=AsyncMock,
+            ) as report_failure,
+        ):
+            await FamilyCog.birthday_reminder.coro(FamilyCog(bot))
+
+        report_failure.assert_awaited_once_with(
+            bot,
+            "Birthday reminder state",
+            state_error,
+        )
+        self.assertEqual(general_channel.sent, [])
+
     async def test_setme_replaces_plain_name_without_removing_other_entries(self):
         birthday_channel_id = family_module.BIRTHDAY_LIST_CHANNEL_ID
         general_channel_id = family_module.GENERAL_CHANNEL_ID
@@ -303,7 +481,13 @@ class BirthdayCogTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch.object(family_module.datetime, "datetime", FrozenDateTime):
-            await FamilyCog.birthday_reminder.coro(cog)
+            with tempfile.TemporaryDirectory() as state_dir:
+                with patch.object(
+                    family_module,
+                    "BOT_STATE_DIR",
+                    Path(state_dir),
+                ):
+                    await FamilyCog.birthday_reminder.coro(cog)
 
         self.assertEqual(len(general_channel.sent), 2)
         self.assertIn(
@@ -460,7 +644,13 @@ class BirthdayCogTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch.object(family_module.datetime, "datetime", FrozenDateTime):
-            await FamilyCog.birthday_reminder.coro(cog)
+            with tempfile.TemporaryDirectory() as state_dir:
+                with patch.object(
+                    family_module,
+                    "BOT_STATE_DIR",
+                    Path(state_dir),
+                ):
+                    await FamilyCog.birthday_reminder.coro(cog)
 
         self.assertEqual(len(general_channel.sent), 1)
         self.assertIn("Heads up", general_channel.sent[0][0])
