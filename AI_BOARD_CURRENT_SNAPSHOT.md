@@ -1,6 +1,6 @@
 # T2D Bot — AI Board Current-State Snapshot
 
-**Snapshot date:** 2026-12-03  
+**Snapshot date:** 2026-12-03
 **Code revision:** `51f472e`
 
 This document records the bot's implemented behavior for an AI Board review.
