@@ -7,7 +7,7 @@ import discord
 from discord.ext import commands, tasks
 
 from core.admin import send_admin_message
-from core.config import ADMIN_CHANNEL_ID, NEW_YORK_TZ
+from core.config import ADMIN_CHANNEL_ID, ADMIN_ROLE_ID, NEW_YORK_TZ
 
 
 logger = logging.getLogger(__name__)
@@ -20,7 +20,26 @@ class AdminCog(commands.Cog):
     def cog_unload(self):
         self.monthly_review_reminder.cancel()
 
-    @commands.command(name="admintest")
+    @commands.command(name="test")
+    @commands.has_role(ADMIN_ROLE_ID)
+    async def list_test_commands(self, ctx: commands.Context) -> None:
+        await ctx.send(
+            "**Admin test commands**\n"
+            "`!test_admin` - Verify the admin-channel notification path.\n"
+            "`!test_bday` - Preview birthday reminders.\n"
+            "`!test_recap [week]` - Preview a fantasy recap."
+        )
+
+    @commands.command(name="force")
+    @commands.has_role(ADMIN_ROLE_ID)
+    async def list_force_commands(self, ctx: commands.Context) -> None:
+        await ctx.send(
+            "**Admin force commands**\n"
+            "`!force_recap` - Post a fantasy recap to the configured channel."
+        )
+
+    @commands.command(name="test_admin")
+    @commands.has_role(ADMIN_ROLE_ID)
     async def test_admin_channel(self, ctx: commands.Context) -> None:
         if ctx.channel.id != ADMIN_CHANNEL_ID:
             await ctx.send("Run this command inside the configured admin channel.")

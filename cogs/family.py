@@ -7,14 +7,17 @@ import random
 import re
 
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
 from core.admin import report_scheduled_task_failure
 from core.config import (
+    ADMIN_ROLE_ID,
     BIRTHDAY_LIST_CHANNEL_ID,
     GENERAL_CHANNEL_ID,
     NEW_YORK_TZ,
 )
+from core.interactions import send_interaction_message
 from services.birthdays import BirthdayEntry, parse_birthday_entries
 
 
@@ -58,6 +61,11 @@ def _birthday_occurrence(entry: BirthdayEntry, year: int) -> datetime.date:
 
 
 class FamilyCog(commands.Cog):
+    birthday = app_commands.Group(
+        name="bday",
+        description="Manage opt-in birthday reminders.",
+    )
+
     def __init__(self, bot):
         self.bot = bot
         self._last_reminder_date = None
@@ -206,90 +214,125 @@ class FamilyCog(commands.Cog):
                 error,
             )
 
-    @commands.group(name="bday", invoke_without_command=True)
-    async def birthday(self, ctx):
-        """Shows birthday reminder commands."""
-        await ctx.send(
-            "Use `!bday setme <MM/DD>`, `!bday removeme`, "
-            "`!bday list`, or `!bday test`."
-        )
-
-    @birthday.command(name="setme")
-    async def set_birthday(self, ctx, date_text: str):
+    @birthday.command(
+        name="setme",
+        description="Opt in to a birthday reminder or update your date.",
+    )
+    @app_commands.describe(date_text="Birthday date in MM/DD format")
+    async def set_birthday(
+        self,
+        interaction: discord.Interaction,
+        date_text: str,
+    ):
         """Opt in by adding or updating your birthday."""
         parsed_date = _parse_birthday_date(date_text)
         if parsed_date is None:
-            await ctx.send("Enter a valid birthday as MM/DD, for example `04/23`.")
+            await send_interaction_message(
+                interaction,
+                "Enter a valid birthday as MM/DD, for example `04/23`.",
+                ephemeral=True,
+            )
             return
 
         month, day = parsed_date
+        user = interaction.user
         user_names = {
             name.strip().casefold()
             for name in (
-                getattr(ctx.author, "display_name", ""),
-                getattr(ctx.author, "name", ""),
+                getattr(user, "display_name", ""),
+                getattr(user, "name", ""),
             )
             if name
         }
+        await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             channel, messages, _ = await self._read_birthday_entries()
             await channel.send(
-                f"<@{ctx.author.id}> - {month:02d}/{day:02d}",
+                f"<@{user.id}> - {month:02d}/{day:02d}",
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             try:
                 await self._remove_user_entries(
                     channel,
                     messages,
-                    ctx.author.id,
+                    user.id,
                     user_names,
                 )
             except Exception:
-                await ctx.send(
+                await send_interaction_message(
+                    interaction,
                     "Your birthday was saved, but an older entry could not be "
                     "removed. Please ask an admin to check the birthday channel "
-                    "and the bot's message permissions."
+                    "and the bot's message permissions.",
+                    ephemeral=True,
                 )
                 logger.exception("Error replacing birthday entry")
                 return
 
-            await ctx.send(
-                f"Your birthday is saved as **{month:02d}/{day:02d}**."
+            await send_interaction_message(
+                interaction,
+                f"Your birthday is saved as **{month:02d}/{day:02d}**.",
+                ephemeral=True,
             )
         except Exception:
-            await ctx.send("Failed to save your birthday. Check bot logs.")
             logger.exception("Error saving birthday")
+            await send_interaction_message(
+                interaction,
+                "Failed to save your birthday. Check bot logs.",
+                ephemeral=True,
+            )
 
-    @birthday.command(name="removeme")
-    async def remove_birthday(self, ctx):
+    @birthday.command(
+        name="removeme",
+        description="Remove your birthday entry.",
+    )
+    async def remove_birthday(self, interaction: discord.Interaction):
         """Remove your birthday entry."""
+        await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             channel, messages, _ = await self._read_birthday_entries()
+            user = interaction.user
             user_names = {
                 name.strip().casefold()
                 for name in (
-                    getattr(ctx.author, "display_name", ""),
-                    getattr(ctx.author, "name", ""),
+                    getattr(user, "display_name", ""),
+                    getattr(user, "name", ""),
                 )
                 if name
             }
             removed = await self._remove_user_entries(
                 channel,
                 messages,
-                ctx.author.id,
+                user.id,
                 user_names,
             )
             if removed:
-                await ctx.send("Your birthday entry has been removed.")
+                await send_interaction_message(
+                    interaction,
+                    "Your birthday entry has been removed.",
+                    ephemeral=True,
+                )
             else:
-                await ctx.send("No birthday entry was found for you.")
+                await send_interaction_message(
+                    interaction,
+                    "No birthday entry was found for you.",
+                    ephemeral=True,
+                )
         except Exception:
-            await ctx.send("Failed to remove your birthday. Check bot logs.")
             logger.exception("Error removing birthday")
+            await send_interaction_message(
+                interaction,
+                "Failed to remove your birthday. Check bot logs.",
+                ephemeral=True,
+            )
 
-    @birthday.command(name="list")
-    async def list_birthdays(self, ctx):
+    @birthday.command(
+        name="list",
+        description="View upcoming birthdays.",
+    )
+    async def list_birthdays(self, interaction: discord.Interaction):
         """List birthdays in order of their next occurrence."""
+        await interaction.response.defer(thinking=True)
         try:
             birthday_channel, _, entries = await self._read_birthday_entries()
             today = datetime.datetime.now(NEW_YORK_TZ).date()
@@ -302,25 +345,33 @@ class FamilyCog(commands.Cog):
             upcoming.sort(key=lambda item: item[0])
 
             if not upcoming:
-                await ctx.send("No birthdays are listed yet.")
+                await send_interaction_message(
+                    interaction,
+                    "No birthdays are listed yet.",
+                )
                 return
 
-            guild = getattr(ctx, "guild", None) or birthday_channel.guild
+            guild = interaction.guild or birthday_channel.guild
             lines = []
             for _, entry in upcoming:
                 name = await self._entry_name(entry, guild)
                 lines.append(
                     f"• **{name}** — {entry.month:02d}/{entry.day:02d}"
                 )
-            await ctx.send(
+            await send_interaction_message(
+                interaction,
                 "🎂 **Upcoming birthdays**\n" + "\n".join(lines),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except Exception:
-            await ctx.send("Failed to read the birthday list. Check bot logs.")
             logger.exception("Error listing birthdays")
+            await send_interaction_message(
+                interaction,
+                "Failed to read the birthday list. Check bot logs.",
+            )
 
-    @birthday.command(name="test")
+    @commands.command(name="test_bday")
+    @commands.has_role(ADMIN_ROLE_ID)
     async def test_birthdays(self, ctx):
         """Preview today's birthday reminder in the current channel."""
         try:

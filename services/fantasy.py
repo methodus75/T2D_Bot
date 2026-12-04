@@ -286,21 +286,21 @@ def generate_recap_text(league, prefix_message="", target_week=None):
 
         response += (
             "\nThank you everyone for a great season! Automated weekly "
-            "recaps are now paused until next year. Use !standings anytime "
+            "recaps are now paused until next year. Use `/fantasy standings` "
             "to view the final leaderboard."
         )
     elif target_week == 12:
         response += (
             "\n🚨 That wraps up the Regular Season! Playoff brackets and "
-            "consolation ladders lock in for Week 13! Use !standings to "
-            "see who made the cut."
+            "consolation ladders lock in for Week 13! Use `/fantasy standings` "
+            "to see who made the cut."
         )
     elif target_week == 13:
         response += (
             "\n🏆 Next stop: THE CHAMPIONSHIP FINALE in Week 14! "
-            "Use !matchups to see the title game!"
+            "Use `/fantasy matchups` to see the title game!"
         )
     else:
-        response += "\nUse !standings to see the updated league ranks!"
+        response += "\nUse `/fantasy standings` to see the updated league ranks!"
 
     return response

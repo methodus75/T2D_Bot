@@ -140,6 +140,44 @@ class FakeContext:
         self.messages.append((content, kwargs))
 
 
+class FakeInteractionResponse:
+    def __init__(self, interaction):
+        self.interaction = interaction
+        self.done = False
+
+    def is_done(self):
+        return self.done
+
+    async def defer(self, **kwargs):
+        self.done = True
+        self.defer_options = kwargs
+
+    async def send_message(self, content, **kwargs):
+        self.done = True
+        self.interaction.messages.append((content, kwargs))
+
+
+class FakeInteractionFollowup:
+    def __init__(self, interaction):
+        self.interaction = interaction
+
+    async def send(self, content, **kwargs):
+        self.interaction.messages.append((content, kwargs))
+
+
+class FakeInteraction:
+    def __init__(self, user_id=42, name="Alice"):
+        self.user = SimpleNamespace(
+            id=user_id,
+            name=name,
+            display_name=name,
+        )
+        self.guild = None
+        self.messages = []
+        self.response = FakeInteractionResponse(self)
+        self.followup = FakeInteractionFollowup(self)
+
+
 class FrozenDateTime(datetime.datetime):
     current = (2025, 2, 28, 8, 30)
 
@@ -164,9 +202,9 @@ class BirthdayCogTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         cog = FamilyCog(bot)
-        ctx = FakeContext()
+        interaction = FakeInteraction()
 
-        await FamilyCog.set_birthday.callback(cog, ctx, "04/23")
+        await FamilyCog.set_birthday.callback(cog, interaction, "04/23")
 
         self.assertIsNone(birthday_channel.history_limit)
         self.assertEqual(
@@ -174,7 +212,7 @@ class BirthdayCogTests(unittest.IsolatedAsyncioTestCase):
             "<@42> - 04/23",
         )
         self.assertEqual(old_message.content, "Bob - 04/05")
-        self.assertIn("saved as **04/23**", ctx.messages[-1][0])
+        self.assertIn("saved as **04/23**", interaction.messages[-1][0])
 
     async def test_setme_preserves_other_lines_in_a_shared_user_message(self):
         birthday_channel_id = family_module.BIRTHDAY_LIST_CHANNEL_ID
@@ -192,9 +230,9 @@ class BirthdayCogTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         cog = FamilyCog(bot)
-        ctx = FakeContext()
+        interaction = FakeInteraction()
 
-        await FamilyCog.set_birthday.callback(cog, ctx, "04/23")
+        await FamilyCog.set_birthday.callback(cog, interaction, "04/23")
 
         self.assertTrue(old_message.deleted)
         self.assertIn(
@@ -226,12 +264,12 @@ class BirthdayCogTests(unittest.IsolatedAsyncioTestCase):
                 }
             )
         )
-        ctx = FakeContext()
+        interaction = FakeInteraction()
 
         with patch.object(family_module.datetime, "datetime", FrozenDateTime):
-            await FamilyCog.list_birthdays.callback(cog, ctx)
+            await FamilyCog.list_birthdays.callback(cog, interaction)
 
-        output = ctx.messages[-1][0]
+        output = interaction.messages[-1][0]
         self.assertLess(output.index("Carol"), output.index("Bob"))
         self.assertLess(output.index("Bob"), output.index("Alice"))
 
@@ -354,13 +392,13 @@ class BirthdayCogTests(unittest.IsolatedAsyncioTestCase):
                 }
             )
         )
-        ctx = FakeContext()
+        interaction = FakeInteraction()
 
         with patch.object(family_module.datetime, "datetime", FrozenDateTime):
-            await FamilyCog.list_birthdays.callback(cog, ctx)
+            await FamilyCog.list_birthdays.callback(cog, interaction)
 
-        self.assertIn("Server Nickname", ctx.messages[-1][0])
-        self.assertNotIn("Global Name", ctx.messages[-1][0])
+        self.assertIn("Server Nickname", interaction.messages[-1][0])
+        self.assertNotIn("Global Name", interaction.messages[-1][0])
         self.assertEqual(birthday_channel.fetch_member_calls, [])
 
     async def test_list_fetches_server_member_when_cache_misses(self):
@@ -388,13 +426,13 @@ class BirthdayCogTests(unittest.IsolatedAsyncioTestCase):
                 }
             )
         )
-        ctx = FakeContext()
+        interaction = FakeInteraction()
 
         with patch.object(family_module.datetime, "datetime", FrozenDateTime):
-            await FamilyCog.list_birthdays.callback(cog, ctx)
+            await FamilyCog.list_birthdays.callback(cog, interaction)
 
-        self.assertIn("Fetched Server Nickname", ctx.messages[-1][0])
-        self.assertNotIn("Global Name", ctx.messages[-1][0])
+        self.assertIn("Fetched Server Nickname", interaction.messages[-1][0])
+        self.assertNotIn("Global Name", interaction.messages[-1][0])
         self.assertEqual(birthday_channel.fetch_member_calls, [42])
 
     async def test_missing_guild_falls_back_to_user_display_name(self):

@@ -3,12 +3,21 @@
 import asyncio
 import datetime
 import logging
+from typing import Optional
 
+import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
 from core.admin import report_scheduled_task_failure
 from core.bot import T2DBot
-from core.config import NEW_YORK_TZ, RECAP_CHANNEL_ID, RECAP_ROLE_ID
+from core.config import (
+    ADMIN_ROLE_ID,
+    NEW_YORK_TZ,
+    RECAP_CHANNEL_ID,
+    RECAP_ROLE_ID,
+)
+from core.interactions import send_interaction_message
 from services.fantasy import generate_recap_text, generate_season_awards
 
 
@@ -21,6 +30,11 @@ def _completed_week(now: datetime.datetime) -> int:
 
 
 class FantasyCog(commands.Cog):
+    fantasy = app_commands.Group(
+        name="fantasy",
+        description="View league standings, matchups, waivers, and awards.",
+    )
+
     def __init__(self, bot: T2DBot):
         self.bot = bot
         self.league = bot.league
@@ -28,9 +42,13 @@ class FantasyCog(commands.Cog):
     def cog_unload(self):
         self.tuesday_recap.cancel()
 
-    @commands.command(name="standings")
-    async def get_standings(self, ctx):
+    @fantasy.command(
+        name="standings",
+        description="View current league standings.",
+    )
+    async def get_standings(self, interaction: discord.Interaction):
         """Fetches the current league standings."""
+        await interaction.response.defer(thinking=True)
         try:
             self.league.refresh()
             standings = self.league.standings()
@@ -48,14 +66,21 @@ class FantasyCog(commands.Cog):
                 response += f"{rank}. **{team_name}** ({wins}-{losses})\n"
                 rank += 1
                 
-            await ctx.send(response)
+            await send_interaction_message(interaction, response)
         except Exception:
-            await ctx.send("Failed to retrieve standings. Check bot logs.")
             logger.exception("Error in standings")
+            await send_interaction_message(
+                interaction,
+                "Failed to retrieve standings. Check bot logs.",
+            )
 
-    @commands.command(name="matchups")
-    async def get_matchups(self, ctx):
+    @fantasy.command(
+        name="matchups",
+        description="View this week's matchups and scores.",
+    )
+    async def get_matchups(self, interaction: discord.Interaction):
         """Fetches matchups and live scores for the current week."""
+        await interaction.response.defer(thinking=True)
         try:
             self.league.refresh()
             current_week = self.league.current_week
@@ -89,20 +114,29 @@ class FantasyCog(commands.Cog):
                 
                 response += f"⚡ **{home_name}** ({home_score}) vs. **{away_name}** ({away_score})\n"
                     
-            await ctx.send(response)
+            await send_interaction_message(interaction, response)
         except Exception:
-            await ctx.send("Failed to retrieve matchups. Check bot logs.")
             logger.exception("Error in matchups")
+            await send_interaction_message(
+                interaction,
+                "Failed to retrieve matchups. Check bot logs.",
+            )
 
-    @commands.command(name="waivers")
-    async def get_waivers(self, ctx):
+    @fantasy.command(
+        name="waivers",
+        description="List available free agents.",
+    )
+    async def get_waivers(self, interaction: discord.Interaction):
         """Lists top available free agents in the league."""
+        await interaction.response.defer(thinking=True)
         try:
-            await ctx.send("🔍 Scanning the waiver wire for top available talent...")
             free_agents = self.league.free_agents(size=10)
             
             if not free_agents:
-                await ctx.send("No free agents found or data is currently restricted.")
+                await send_interaction_message(
+                    interaction,
+                    "No free agents found or data is currently restricted.",
+                )
                 return
 
             response = "🔥 **Top Available Waiver Wire Targets** 🔥\n"
@@ -116,64 +150,61 @@ class FantasyCog(commands.Cog):
                 
                 response += f"🏃‍♂️ **{name}** ({position} - {pro_team.upper()}) | Total Pts: **{total_points:.1f}**\n"
                 
-            await ctx.send(response)
+            await send_interaction_message(interaction, response)
         except Exception:
-            await ctx.send("Failed to retrieve waiver data.")
             logger.exception("Error in waivers")
+            await send_interaction_message(
+                interaction,
+                "Failed to retrieve waiver data.",
+            )
 
-    @commands.command(name="fantasyhelp", aliases=["espnhelp"])
-    async def fantasy_help(self, ctx):
-        """Lists available fantasy football commands for league members."""
-        response = "🏈 **ESPN Fantasy Football Bot Commands** 🏈\n"
-        response += "Use the following commands to check league details:\n\n"
-        
-        response += "🏆 **`!standings`**\n"
-        response += "↳ *Displays the current live ranks, wins, and losses for all teams.*\n\n"
-        
-        response += "⚡ **`!matchups`**\n"
-        response += "↳ *Shows the active matchups and live real-time scores for the current week.*\n\n"
-        
-        response += "🔍 **`!waivers`**\n"
-        response += "↳ *Scans the waiver wire and highlights top available free agents.*\n\n"
-
-        response += "🏅 **`!seasonawards [week]`**\n"
-        response += "↳ *Calculates season superlatives through the latest completed week, or a selected completed week.*\n\n"
-
-        response += "📅 *Note: Automated league recaps post every Tuesday at 8:00 AM through the Week 14 Championship!*"
-        
-        await ctx.send(response)
-
-    @commands.command(name="seasonawards")
-    async def season_awards_cmd(self, ctx, through_week: int = None):
+    @fantasy.command(
+        name="seasonawards",
+        description="View season awards through the latest or a selected week.",
+    )
+    @app_commands.describe(through_week="An optional completed week (1-14)")
+    async def season_awards_cmd(
+        self,
+        interaction: discord.Interaction,
+        through_week: Optional[int] = None,
+    ):
         """Displays seasonal superlatives through the latest or a selected week."""
         try:
             last_completed_week = min(self.league.current_week - 1, 14)
             if through_week is not None:
                 if not 1 <= through_week <= 14:
-                    await ctx.send("Choose a week between 1 and 14.")
+                    await send_interaction_message(
+                        interaction,
+                        "Choose a week between 1 and 14.",
+                    )
                     return
                 if through_week > last_completed_week:
                     if last_completed_week < 1:
-                        await ctx.send("There are no completed weeks to calculate yet.")
+                        await send_interaction_message(
+                            interaction,
+                            "There are no completed weeks to calculate yet.",
+                        )
                     else:
-                        await ctx.send(
+                        await send_interaction_message(
+                            interaction,
                             f"Week {through_week} is not completed yet. "
-                            f"ESPN data is available through Week {last_completed_week}."
+                            f"ESPN data is available through Week "
+                            f"{last_completed_week}."
                         )
                     return
 
-            await ctx.send(
-                "⏳ Crunching the seasonal awards across completed weeks. "
-                "Give me a few seconds!"
-            )
+            await interaction.response.defer(thinking=True)
             awards_output = generate_season_awards(
                 self.league,
                 max_week=through_week if through_week is not None else 14
             )
-            await ctx.send(awards_output)
+            await send_interaction_message(interaction, awards_output)
         except Exception:
-            await ctx.send("Failed to calculate seasonal awards. Check bot logs.")
             logger.exception("Error in seasonawards")
+            await send_interaction_message(
+                interaction,
+                "Failed to calculate seasonal awards. Check bot logs.",
+            )
 
     @tasks.loop(seconds=60)
     async def tuesday_recap(self):
@@ -209,7 +240,8 @@ class FantasyCog(commands.Cog):
                     error,
                 )
 
-    @commands.command(name="testrecap")
+    @commands.command(name="test_recap")
+    @commands.has_role(ADMIN_ROLE_ID)
     async def test_recap(self, ctx, week: int = None):
         """Admin test command to preview a week's recap."""
         try:
@@ -229,8 +261,8 @@ class FantasyCog(commands.Cog):
             await ctx.send("Failed to run test recap. Check bot logs.")
             logger.exception("Error in testrecap")
 
-    @commands.command(name="forcerecap")
-    @commands.has_permissions(administrator=True)
+    @commands.command(name="force_recap")
+    @commands.has_role(ADMIN_ROLE_ID)
     async def force_recap(self, ctx):
         """Admin command to post the weekly recap."""
         try:

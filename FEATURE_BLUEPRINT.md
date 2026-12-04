@@ -16,11 +16,16 @@ making the bot harder to operate or maintain.
 ### Runtime and configuration
 
 - Python application built with `discord.py`; `bot.py` starts the client.
-- The client uses the `!` command prefix and loads the `fantasy`, `family`, and
-  `general`, and `admin` cogs.
+- The client uses Discord slash commands for member features and the `!`
+  prefix for role-restricted admin test/force commands. It loads the `fantasy`,
+  `family`, `general`, and `admin` cogs.
+- Slash commands are copied and synchronized to the configured `GUILD_ID`.
 - Shared settings live in `core/config.py`. The bot requests Discord's
-  `message_content` and `members` intents; the corresponding privileged intents
-  must also be enabled in the Discord Developer Portal.
+  `message_content` and `members` intents; the corresponding privileged
+  intents must also be enabled in the Discord Developer Portal. The
+  `message_content` intent remains necessary for the admin prefix commands.
+- Slash commands are guild-synced to `GUILD_ID`. Prefix test/force commands
+  require the role configured by `ADMIN_ROLE_ID`.
 - Discord and ESPN credentials are read from `DISCORD_TOKEN`, `ESPN_S2`, and
   `SWID` environment variables. Never put credential values in this document
   or commit them to GitHub.
@@ -31,6 +36,11 @@ making the bot harder to operate or maintain.
 
 - The admin channel ID is configured as `ADMIN_CHANNEL_ID`. Discord channel
   permissions currently limit access to the owner and the bot.
+- Prefix commands beginning with `!test` or `!force` require the configured
+  admin role ID. `!test` and `!force` list their respective commands.
+- `!test_admin` checks admin-channel delivery, `!test_bday` previews birthday
+  reminders, and `!test_recap [week]` previews a fantasy recap. `!force_recap`
+  posts a recap to the configured channel.
 - A monthly admin check-in is scheduled for the first day of each month at
   9:00 AM America/New_York. It prompts the owner to review whether reminders
   and admin alerts are still useful. It is not sent as a catch-up message if
@@ -42,18 +52,17 @@ making the bot harder to operate or maintain.
 - Routine successful jobs are not posted to the admin channel. Python logs
   include command errors and scheduled-task details on the process output;
   systemd journal capture depends on the service unit's output configuration.
-- Admin-channel notifications suppress user, role, and everyone mentions.
-- `!admintest` posts a clearly labeled test notification when invoked from the
-  configured admin channel. Channel permissions determine who can run it; it
-  does not invoke or alter any scheduled task.
+- Admin-channel and slash-command responses suppress user, role, and everyone
+  mentions. The scheduled fantasy recap retains its intentional role mention.
 
 ### Family and general commands
 
-- `!help` lists `!bday setme <MM/DD>`, `!bday removeme`, and `!bday list`, and
-  points league members to `!fantasyhelp`.
-- `!bday setme <MM/DD>` opts a member in or updates their entry.
-- `!bday removeme` removes a member's entry; `!bday list` shows upcoming
-  birthdays; `!bday test` previews real matches and a sample dry run.
+- `/help` lists the member-facing `/bday` and `/fantasy` command groups.
+- Discord's command picker/autocomplete exposes each group's subcommands;
+  `/help` provides a consolidated text overview.
+- `/bday setme <date_text>` opts a member in or updates their entry.
+- `/bday removeme` removes a member's entry; `/bday list` shows upcoming
+  birthdays.
 - Entries retain a month and day, not a birth year. User mentions are used for
   member entries; plain-text names are also supported.
 - Birthday reminders run at 8:30 AM America/New_York. The bot posts a
@@ -64,21 +73,21 @@ making the bot harder to operate or maintain.
   selected, hot-linked Tenor GIF from the `BIRTHDAY_GIFS` list in
   `cogs/family.py`. If the guild member cannot be resolved, the name falls
   back to a cached user display name or stored name.
-- `!bday test` shows matching real entries (or a no-match note) and separately
-  sends a `[SAMPLE DRY RUN]` celebration and 14-day heads-up with a GIF.
+- Admin-only `!test_bday` shows matching real entries (or a no-match note) and
+  separately sends a `[SAMPLE DRY RUN]` celebration and 14-day heads-up with a
+  GIF.
 
 ### ESPN Fantasy Football commands
 
-- `!fantasyhelp` (alias `!espnhelp`) lists the fantasy commands.
-- `!standings` shows current league standings.
-- `!matchups` shows the current week's matchups and scores.
-- `!waivers` lists up to ten available free agents.
-- `!seasonawards [week]` calculates seasonal awards through a completed week,
-  up to Week 14.
+- `/fantasy standings` shows current league standings.
+- `/fantasy matchups` shows the current week's matchups and scores.
+- `/fantasy waivers` lists up to ten available free agents.
+- `/fantasy seasonawards [through_week]` calculates seasonal awards through a
+  completed week, up to Week 14.
 - Automated recaps are scheduled for Tuesday at 8:00 AM America/New_York,
   mention the configured recap role, and stop after the Week 14 championship.
-- `!testrecap [week]` previews a recap. Admin-only `!forcerecap` posts a recap
-  to the configured channel.
+- Admin-only `!test_recap [week]` previews a recap. Admin-only
+  `!force_recap` posts a recap to the configured channel.
 - ESPN configuration currently sets league year 2026. Recap-week calculation
   is anchored to September 15, 2026, and the awards output labels the season
   as 2026. Future seasons will need this year-specific logic reviewed and
@@ -89,7 +98,8 @@ making the bot harder to operate or maintain.
 - `cogs/` contains Discord commands and scheduled tasks.
 - `services/` contains ESPN integration, birthday parsing, and reusable
   fantasy calculations.
-- `core/` contains bot setup, shared configuration, and admin alert helpers.
+- `core/` contains bot setup, shared configuration, admin alert helpers, and
+  interaction response helpers.
 - `tests/` contains unit tests for birthday behavior, help output, and admin
   notifications.
 

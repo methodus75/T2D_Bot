@@ -3,13 +3,17 @@ import os
 import unittest
 from types import SimpleNamespace
 
+from discord.ext import commands
+
 os.environ.setdefault("DISCORD_TOKEN", "test-token")
 os.environ.setdefault("ESPN_S2", "test-session")
 os.environ.setdefault("SWID", "test-swid")
 
 from cogs.admin import AdminCog
+from cogs.family import FamilyCog
+from cogs.fantasy import FantasyCog
 from core import admin
-from core.config import ADMIN_CHANNEL_ID, NEW_YORK_TZ
+from core.config import ADMIN_CHANNEL_ID, ADMIN_ROLE_ID, NEW_YORK_TZ
 
 
 class FakeChannel:
@@ -37,6 +41,17 @@ class FakeContext:
 
     async def send(self, content):
         self.messages.append(content)
+
+
+class FakeMember:
+    def __init__(self, roles):
+        self.roles = roles
+
+    def get_role(self, role_id):
+        return next(
+            (role for role in self.roles if role.id == role_id),
+            None,
+        )
 
 
 class AdminChannelTests(unittest.IsolatedAsyncioTestCase):
@@ -115,6 +130,30 @@ class AdminChannelTests(unittest.IsolatedAsyncioTestCase):
             ctx.messages,
             ["Run this command inside the configured admin channel."],
         )
+
+    def test_test_and_force_prefix_commands_require_the_configured_role(self):
+        protected_commands = (
+            AdminCog.list_test_commands,
+            AdminCog.list_force_commands,
+            AdminCog.test_admin_channel,
+            FamilyCog.test_birthdays,
+            FantasyCog.test_recap,
+            FantasyCog.force_recap,
+        )
+        authorized_context = SimpleNamespace(
+            guild=SimpleNamespace(),
+            author=FakeMember([SimpleNamespace(id=ADMIN_ROLE_ID)]),
+        )
+        unauthorized_context = SimpleNamespace(
+            guild=SimpleNamespace(),
+            author=FakeMember([]),
+        )
+
+        for command in protected_commands:
+            self.assertTrue(command.checks, command.name)
+            self.assertTrue(command.checks[0](authorized_context), command.name)
+            with self.assertRaises(commands.MissingRole):
+                command.checks[0](unauthorized_context)
 
 
 if __name__ == "__main__":

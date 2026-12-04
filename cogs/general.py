@@ -1,22 +1,31 @@
 """General-purpose commands for the family Discord server."""
 
+import discord
+from discord import app_commands
 from discord.ext import commands
+
+from core.interactions import send_interaction_message
 
 
 class GeneralCog(commands.Cog):
-    @commands.command(name="help")
-    async def custom_help(self, ctx):
-        """Lists general and family commands."""
-        response = "👋 **Bot Commands** 👋\n"
-        response += "Family commands:\n\n"
-        response += "🎂 **`!bday setme <MM/DD>`**\n"
-        response += "↳ *Opt in to a birthday reminder or update your date.*\n\n"
-        response += "🎂 **`!bday removeme`**\n"
-        response += "↳ *Remove your birthday entry.*\n\n"
-        response += "🎂 **`!bday list`**\n"
-        response += "↳ *View upcoming birthdays.*\n\n"
-        response += "League members: use `!fantasyhelp` for ESPN Fantasy Football commands."
-        await ctx.send(response)
+    @app_commands.command(name="help", description="Show the bot's commands.")
+    async def custom_help(self, interaction: discord.Interaction):
+        """Lists slash commands and restricted admin prefix commands."""
+        response = (
+            "👋 **Bot Commands** 👋\n\n"
+            "🎂 **Birthdays (`/bday`)**\n"
+            "`/bday setme` - Opt in to or update a birthday reminder.\n"
+            "`/bday removeme` - Remove your birthday entry.\n"
+            "`/bday list` - View upcoming birthdays.\n\n"
+            "🏈 **Fantasy (`/fantasy`)**\n"
+            "`/fantasy standings` - View league standings.\n"
+            "`/fantasy matchups` - View this week's matchups and scores.\n"
+            "`/fantasy waivers` - View available free agents.\n"
+            "`/fantasy seasonawards` - View season awards.\n\n"
+            "🔒 **Admin prefix commands** (configured admin role required)\n"
+            "`!test` and `!force` list available admin commands."
+        )
+        await send_interaction_message(interaction, response)
 
 
 async def setup(bot):
