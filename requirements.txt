@@ -2,3 +2,4 @@ discord.py
 espn-api
 python-dotenv
 tzdata
+Pillow

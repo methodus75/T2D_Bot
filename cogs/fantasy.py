@@ -23,10 +23,18 @@ from core.config import (
     RECAP_SEASON_ANCHOR,
 )
 from core.interactions import send_interaction_message
-from services.fantasy import generate_recap_text, generate_season_awards
+from services.fantasy import (
+    generate_playoff_bracket_image,
+    generate_recap_text,
+    generate_season_awards,
+)
 
 
 logger = logging.getLogger(__name__)
+
+
+def _forced_recap_prefix() -> str:
+    return "🏈 📢 [LATE ENTRY]\n"
 
 
 def _completed_week(now: datetime.datetime) -> int:
@@ -83,6 +91,8 @@ class FantasyCog(commands.Cog):
                     continue
                     
                 team_name = getattr(team, 'team_name', f"Team {team.team_id}")
+                if str(team_name).strip().lower() in {"bye", "byes"}:
+                    continue
                 wins = getattr(team, 'wins', 0)
                 losses = getattr(team, 'losses', 0)
                 
@@ -254,7 +264,21 @@ class FantasyCog(commands.Cog):
                     prefix,
                     target_week=recap_week,
                 )
-                await channel.send(response)
+                bracket = (
+                    generate_playoff_bracket_image(self.league, recap_week)
+                    if recap_week >= 13
+                    else None
+                )
+                if bracket is not None:
+                    await channel.send(
+                        response,
+                        file=discord.File(
+                            bracket,
+                            filename=f"{LEAGUE_YEAR}_playoff_bracket_week_{recap_week}.png",
+                        ),
+                    )
+                else:
+                    await channel.send(response)
                 await asyncio.sleep(60)
             except Exception as error:
                 await report_scheduled_task_failure(
@@ -273,12 +297,32 @@ class FantasyCog(commands.Cog):
             response = generate_recap_text(
                 self.league,
                 "📊 [TEST PREVIEW]\n",
-                target_week=(
-                    week
-                    if week is not None
-                    else _completed_week(datetime.datetime.now(NEW_YORK_TZ))
+                target_week=week if week is not None else _completed_week(
+                    datetime.datetime.now(NEW_YORK_TZ)
                 ),
             )
+            preview_week = (
+                week
+                if week is not None
+                else _completed_week(datetime.datetime.now(NEW_YORK_TZ))
+            )
+            if preview_week >= 13:
+                bracket = generate_playoff_bracket_image(
+                    self.league,
+                    preview_week,
+                )
+                if bracket is not None:
+                    await ctx.send(
+                        response,
+                        file=discord.File(
+                            bracket,
+                            filename=(
+                                f"{LEAGUE_YEAR}_playoff_bracket_"
+                                f"week_{preview_week}.png"
+                            ),
+                        ),
+                    )
+                    return
             await ctx.send(response)
         except Exception:
             await ctx.send("Failed to run test recap. Check bot logs.")
@@ -307,13 +351,34 @@ class FantasyCog(commands.Cog):
         )
 
         try:
-            prefix = f"🏈 📢 [LATE ENTRY] Attention <@&{RECAP_ROLE_ID}>!\n"
+            prefix = _forced_recap_prefix()
+            recap_week = _completed_week(
+                datetime.datetime.now(NEW_YORK_TZ)
+            )
             response = generate_recap_text(
                 self.league,
                 prefix,
-                target_week=_completed_week(datetime.datetime.now(NEW_YORK_TZ)),
+                target_week=recap_week,
             )
-            await channel.send(response)
+            bracket = (
+                generate_playoff_bracket_image(self.league, recap_week)
+                if recap_week >= 13
+                else None
+            )
+            if bracket is not None:
+                await channel.send(
+                    response,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                    file=discord.File(
+                        bracket,
+                        filename=f"{LEAGUE_YEAR}_playoff_bracket_week_{recap_week}.png",
+                    ),
+                )
+            else:
+                await channel.send(
+                    response,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
         except Exception:
             await ctx.send("Failed to execute force recap. Check bot logs.")
             logger.exception("Error in forcerecap")
